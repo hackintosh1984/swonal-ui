@@ -12,6 +12,7 @@ import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
 import android.media.AudioManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -50,6 +51,7 @@ import com.swonal.kiosk.model.AccessoryCatalog
 import com.swonal.kiosk.model.ArmAlignmentHelper
 import com.swonal.kiosk.model.ArmPositionSets
 import com.swonal.kiosk.model.AutoCompleteSetTimer
+import com.swonal.kiosk.model.BodyweightHold
 import com.swonal.kiosk.model.ArmAlignmentStatus
 import com.swonal.kiosk.model.ArmPositions
 import com.swonal.kiosk.model.ArmSetupDiagram
@@ -113,6 +115,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var app: SwonalApp
 
     private var currentPalette: SwonalPalette = SwonalThemeTokens.resolve("dark", "#00F0FF")
+    /** Identifies the hold whose countdown is running. A new step starts a new countdown. */
+    private var holdKey: String? = null
+    private var holdDeadlineElapsed: Long = 0L
     private var prCelebration: PrCelebrationOverlay? = null
     /**
      * Workout summaries waiting to show (locked, weight on, or another summary still up) and the one
@@ -1515,6 +1520,25 @@ class MainActivity : AppCompatActivity() {
                         .collect { shown -> StrengthBadge.show(pills, shown, currentPalette) }
                 }
 
+                // The hold countdown is display-only. Telemetry may be quiet while the lifter is
+                // off the cables, so tick it on its own. Reaching zero does not advance the step.
+                launch {
+                    repo.uiStateFlow
+                        .map { bodyweightHoldKey(it) }
+                        .distinctUntilChanged()
+                        .collectLatest { key ->
+                            if (key == null) {
+                                holdKey = null
+                                binding.bodyweightHoldCard.visibility = View.GONE
+                            } else {
+                                while (true) {
+                                    renderBodyweightHold(repo.uiStateFlow.value)
+                                    delay(250)
+                                }
+                            }
+                        }
+                }
+
                 // 6. Weekly streak flame on the active lifter's pill ("Try new History" only): read on IO
                 // when the lifter, week start, logged-set count, local day, time zone or switch changes.
                 launch {
@@ -1711,6 +1735,35 @@ class MainActivity : AppCompatActivity() {
      * path and a short tick while it shows (progress) and discrete state (start/stop), with diffed
      * text/background writes.
      */
+    private fun bodyweightHoldKey(ui: KioskUiState): String? {
+        val step = ui.currentStep ?: return null
+        val ex = ui.activeExercise ?: return null
+        if (ex.id != step.exerciseId || !BodyweightHold.showsCard(ex, step.durationSeconds)) return null
+        return "${ui.currentStepIdx}:${ex.id}:${step.durationSeconds}"
+    }
+
+    /** Draws the hold card. A new step key starts its countdown; zero stays on "Time". */
+    private fun renderBodyweightHold(ui: KioskUiState) {
+        val key = bodyweightHoldKey(ui)
+        val card = binding.bodyweightHoldCard
+        if (key == null) {
+            holdKey = null
+            if (card.visibility != View.GONE) card.visibility = View.GONE
+            return
+        }
+        val ex = ui.activeExercise ?: return
+        val step = ui.currentStep ?: return
+        if (key != holdKey) {
+            holdKey = key
+            holdDeadlineElapsed = SystemClock.elapsedRealtime() + step.durationSeconds * 1000L
+        }
+        val remain = ((holdDeadlineElapsed - SystemClock.elapsedRealtime()) / 1000L).toInt().coerceAtLeast(0)
+        binding.tvBodyweightHoldTitle.text = ex.name
+        binding.tvBodyweightHoldNotes.text = BodyweightHold.description(ex.notes)
+        binding.tvBodyweightHoldTimer.text = if (remain == 0) "Time" else Units.formatCountdown(remain)
+        if (card.visibility != View.VISIBLE) card.visibility = View.VISIBLE
+    }
+
     private fun renderAutoCompleteCountdown(ui: KioskUiState) {
         val cd = ui.autoCompleteCountdown?.takeIf { ui.hardwareConnected }
         val active = cd != null
@@ -1938,13 +1991,18 @@ class MainActivity : AppCompatActivity() {
         binding.tvSidesTag.text = sidesTag ?: ""
         binding.tvSidesTag.visibility = if (sidesTag != null) View.VISIBLE else View.GONE
         binding.tvExerciseTitle.text = ex?.name ?: if (exerciseMissing) MISSING_EXERCISE_TITLE else "Select Movement"
+        val holdNow = ex != null && step != null && ex.id == step.exerciseId &&
+            BodyweightHold.showsCard(ex, step.durationSeconds)
         binding.tvExerciseSubtitle.text = if (exerciseMissing) {
             MISSING_EXERCISE_HINT
+        } else if (holdNow) {
+            "Set ${step.setNumber} of ${step.totalSetsInItem} • hold ${Units.formatCountdown(step.durationSeconds)}"
         } else if (step != null) {
             SidesLabel.setLine(step, sides)
         } else {
             ex?.notes ?: "Tap weight gauge or use handle click to engage"
         }
+        renderBodyweightHold(ui)
 
         // 8. Docked Stepper & Form Demo Row (Fixed height = zero layout jump)
         val inRoutine = ui.routineSteps.isNotEmpty()
@@ -2023,7 +2081,8 @@ class MainActivity : AppCompatActivity() {
         // Its visibility follows the dial: renderTelemetryHotPath (also re-run below)
 
         // 12. Set Control Deck
-        if (step != null) {
+        val holdStep = ex != null && step != null && BodyweightHold.showsCard(ex, step.durationSeconds)
+        if (step != null && !holdStep) {
             binding.tvTargetReps.visibility = View.VISIBLE
             binding.tvTargetReps.text = "/ ${step.targetReps}"
         } else {
@@ -2046,8 +2105,11 @@ class MainActivity : AppCompatActivity() {
             binding.tvUpNextTitle.text =
                 if (upNextMode == CardMode.COMPACT) SidesLabel.compactUpNextTitle(nextEx.name, nextSides) else nextEx.name
             binding.tvUpNextMeta.visibility = if (upNextMode == CardMode.SHOWN) View.VISIBLE else View.GONE
-            binding.tvUpNextMeta.text =
+            binding.tvUpNextMeta.text = if (BodyweightHold.showsCard(nextEx, nextStep.durationSeconds)) {
+                "BODYWEIGHT • ${Units.formatCountdown(nextStep.durationSeconds)}"
+            } else {
                 "${nextEx.accessory} • ${ArmPositionSets.targetCoords(nextEx)} • ${nextStep.targetReps} reps"
+            }
         } else {
             binding.tvUpNextLabel.text = SidesLabel.upNextLabel(null)
             binding.tvUpNextMeta.visibility = View.GONE
@@ -2604,6 +2666,12 @@ class MainActivity : AppCompatActivity() {
         binding.tvExerciseTitle.setTextColor(p.textPrimary)
         binding.tvExerciseSubtitle.setTextColor(p.textMuted)
         binding.tvLastTime.setTextColor(p.textMuted)
+        binding.bodyweightHoldCard.background = p.surfaceCardDrawable(d, 14f, p.accentPrimary, 2f)
+        binding.tvBodyweightHoldKicker.setTextColor(p.accentInk)
+        binding.tvBodyweightHoldTitle.setTextColor(p.textPrimary)
+        binding.tvBodyweightHoldNotes.setTextColor(p.textPrimary)
+        binding.tvBodyweightHoldTimer.setTextColor(p.accentInk)
+        binding.tvBodyweightHoldHint.setTextColor(p.textMuted)
         binding.btnWorkoutLibrary.background = p.elevatedPillDrawable(d, 10f)
         binding.ivWorkoutLibrary.setColorFilter(p.accentInk)
         binding.tvWorkoutLibrary.setTextColor(p.textPrimary)

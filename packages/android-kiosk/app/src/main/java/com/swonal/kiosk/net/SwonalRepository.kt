@@ -9010,10 +9010,9 @@ class SwonalRepository(
                         // A remote start never turns the weight off, also not for a weight refused after
                         // its attachment went out: that weight stays owed.
                         sendResult = sendAttachmentAndWeight(accessory, disengageIfRefused = disengage) {
-                            setWeight(
-                                routineStepWeightLocked(uid, step0, prs0), step0.mode, step0.modifierPct,
-                                allowWhileEngaged = false, owedIfLinkLost = false
-                            )
+                            val cable = routineStepWeightLocked(uid, step0, prs0)
+                            val load = BodyweightHold.motorLoad(ex0, step0.durationSeconds, cable, step0.mode, step0.modifierPct)
+                            setWeight(load.weightLb, load.mode, load.modifierPct, allowWhileEngaged = false, owedIfLinkLost = false)
                         }
                         sendResult == MotorSend.SENT
                     },
@@ -9167,6 +9166,26 @@ class SwonalRepository(
         )
     }
 
+    /**
+     * A lifter's own bodyweight move. Accessory BODYWEIGHT, off the machine, tracked by time.
+     * The notes are the description the hold card reads. The new exercise is added to the list
+     * the routine builder is already showing.
+     */
+    suspend fun createBodyweightExercise(name: String, notes: String): Exercise {
+        val clean = name.trim().take(80)
+        require(clean.isNotEmpty()) { "Name the move" }
+        val ex = localEngine.createExercise(
+            name = clean,
+            muscleGroup = "Core",
+            accessory = Accessories.BODYWEIGHT,
+            notes = notes.trim().take(500).ifBlank { null },
+            place = ExerciseFields.PLACE_OFF_TONAL,
+            tracking = ExerciseFields.TRACKING_TIME
+        )
+        _uiStateFlow.update { it.copy(exercises = it.exercises + ex) }
+        return ex
+    }
+
     fun stepRoutine(delta: Int) {
         val ui = _uiStateFlow.value
         if (ui.authRequired) return
@@ -9188,11 +9207,11 @@ class SwonalRepository(
                     // for the lifter the UI shows as it is sent (a lifter switch writes its lifter
                     // there before it commits, under the same lock).
                     sendAttachmentAndWeight(ex?.let { _uiStateFlow.value.accessoryFor(it, step) }) {
-                        // A fixed step its typed weight; an AUTO step the lifter's Auto-Adjust weight (in memory)
-                        setWeight(
-                            routineStepWeightLocked(_uiStateFlow.value.activeUser?.id, step), step.mode, step.modifierPct,
-                            allowWhileEngaged = false, owedIfLinkLost = false
-                        )
+                        // A fixed step its typed weight; an AUTO step the lifter's Auto-Adjust weight (in memory).
+                        // A timed bodyweight hold is the minimum cable load instead, standard mode.
+                        val cable = routineStepWeightLocked(_uiStateFlow.value.activeUser?.id, step)
+                        val load = BodyweightHold.motorLoad(ex, step.durationSeconds, cable, step.mode, step.modifierPct)
+                        setWeight(load.weightLb, load.mode, load.modifierPct, allowWhileEngaged = false, owedIfLinkLost = false)
                     }
                 },
                 afterChange = {
@@ -10013,7 +10032,13 @@ class SwonalRepository(
             // refused is owed no longer once it goes out (a refusal from then on owes this one), and if
             // the advance shows the step without it, settleChangeWeight drops it too.
             val partnerNextStepLoad = rotation?.nextStepTargetLb?.let { lb ->
-                loggedSteps.getOrNull(loggedIdx + 1)?.let { weightCommandFor(lb, it.mode, it.modifierPct) }
+                loggedSteps.getOrNull(loggedIdx + 1)?.let { step ->
+                    val nextExercise = _uiStateFlow.value.exercises.firstOrNull { it.id == step.exerciseId }
+                    val adjusted = BodyweightHold.motorLoad(
+                        nextExercise, step.durationSeconds, lb, step.mode, step.modifierPct
+                    )
+                    weightCommandFor(adjusted.weightLb, adjusted.mode, adjusted.modifierPct)
+                }
             }
             // Owed unless the motor itself has it ([motorHasLoad]): not the copy shown alone, which shows
             // the engine's send even if the daemon then refused it, and may match this load (same weight,
@@ -10151,14 +10176,19 @@ class SwonalRepository(
                     // lifts ([partnerTurn]): the rotation decides it.
                     // Resolved again at the final check below, for whoever lifts then (a lifter switched to
                     // while the set was saved has their own AUTO weight).
-                    // After a rotation the rotation decides the load: nothing worked out (or held) for the logger
+                    // After a rotation the rotation decides the load: nothing worked out (or held) for the logger.
+                    // A bodyweight hold still asks for 5 lb in standard mode, whatever that load was.
+                    fun adjusted(weightLb: Double) = BodyweightHold.motorLoad(
+                        nextEx, nextStep.durationSeconds, weightLb, nextStep.mode, nextStep.modifierPct
+                    )
                     var nextStepWeightLb = if (rotation != null) {
                         nextStep.targetWeightLb
                     } else {
                         synchronized(telemetryLock) { routineStepWeightLocked(user.id, nextStep) }
                     }
                     fun stepChangesLoad(weightLb: Double): Boolean {
-                        val next = weightCommandFor(weightLb, nextStep.mode, nextStep.modifierPct)
+                        val load = adjusted(weightLb)
+                        val next = weightCommandFor(load.weightLb, load.mode, load.modifierPct)
                         val current = _telemetryFlow.value
                         return next.weightLb != current.targetWeightLb ||
                             next.mode != current.profileMode ||
@@ -10201,10 +10231,13 @@ class SwonalRepository(
                             disengageIfRefused = needsOff
                         ) {
                             when {
-                                rotation == null || !forPartner -> setWeight(
-                                    nextStepWeightLb, nextStep.mode, nextStep.modifierPct,
-                                    allowWhileEngaged = false, owedIfLinkLost = false
-                                )
+                                rotation == null || !forPartner -> {
+                                    val load = adjusted(nextStepWeightLb)
+                                    setWeight(
+                                        load.weightLb, load.mode, load.modifierPct,
+                                        allowWhileEngaged = false, owedIfLinkLost = false
+                                    )
+                                }
                                 // For the partner rotated to only: their load for the next step, in its mode and %
                                 partnerNextStepLoad != null -> if (nextStepLoadOwed) {
                                     sendLifterWeight(rotation.rotatedToUserId, workIn = true, stillValid = onRotatedLifter) {

@@ -522,6 +522,57 @@
                     android:textSize="13sp"
                     android:visibility="invisible" />
 
+                <!-- Inline hold card. Not a dialog: the weight dial below stays reachable. -->
+                <LinearLayout
+                    android:id="@+id/bodyweightHoldCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical"
+                    android:padding="12dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvBodyweightHoldKicker"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="BODYWEIGHT"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvBodyweightHoldTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:textSize="22sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvBodyweightHoldNotes"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/tvBodyweightHoldTimer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:fontFamily="monospace"
+                        android:textSize="36sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvBodyweightHoldHint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Leave the weight off. The dial is at 5 lb, the lightest load, in case it gets engaged. Tap Next when you are done. This timer does not advance the routine."
+                        android:textSize="12sp" />
+                </LinearLayout>
+
                 <!-- Routines & Exercises + 1-Click Today's Scheduled Routine Row -->
                 <LinearLayout
                     android:layout_width="match_parent"

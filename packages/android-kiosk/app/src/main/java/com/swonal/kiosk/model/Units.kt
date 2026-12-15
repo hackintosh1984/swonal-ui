@@ -282,7 +282,8 @@ object Units {
                                 modifierPct = item.modifierPct,
                                 restSeconds = block.restSeconds,
                                 accessory = item.accessory,
-                                autoWeight = item.autoWeight
+                                autoWeight = item.autoWeight,
+                                durationSeconds = BodyweightHold.clampSeconds(item.durationSeconds)
                             )
                         }
                     }
@@ -303,7 +304,8 @@ object Units {
                             modifierPct = item.modifierPct,
                             restSeconds = block.restSeconds,
                             accessory = item.accessory,
-                            autoWeight = item.autoWeight
+                            autoWeight = item.autoWeight,
+                            durationSeconds = BodyweightHold.clampSeconds(item.durationSeconds)
                         )
                     }
                 }

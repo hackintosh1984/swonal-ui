@@ -1,3 +1,4 @@
+import { BodyweightHoldCard } from './BodyweightHoldCard';
 import { WorkInControl } from './WorkInControl';
 import { ProfileSwitcher } from './ProfileSwitcher';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -99,6 +100,7 @@ import {
   HomeAssistantBusStatus,
 } from '../types';
 import { soundEngine } from '../utils/soundEngine';
+import { formatHoldClock, showsBodyweightHold } from '../utils/bodyweightHold';
 import { sidesOf, sidesRepsSuffix, sidesTag, upNextLabel } from '../utils/sidesLabel';
 import { armsMatchExercise, formatArmTarget } from '../utils/armPositions';
 import { resolveAccessory } from '../utils/accessories';
@@ -1592,6 +1594,11 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                   This movement was deleted or isn&apos;t in this library. Skip this step or edit the
                   routine.
                 </span>
+              ) : currentStep && showsBodyweightHold(activeExercise, currentStep.durationSeconds) ? (
+                <span>
+                  Set {currentStep.setNumber} of {currentStep.totalSetsInItem} • Hold{' '}
+                  {formatHoldClock(currentStep.durationSeconds ?? 0)}
+                </span>
               ) : currentStep ? (
                 <span>
                   Set {currentStep.setNumber} of {currentStep.totalSetsInItem} • Target{' '}
@@ -1601,6 +1608,14 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 <span>{activeExercise?.notes || 'Tap weight gauge or use handle click to engage'}</span>
               )}
             </div>
+            {currentStep && showsBodyweightHold(activeExercise, currentStep.durationSeconds) ? (
+              <BodyweightHoldCard
+                name={activeExercise?.name ?? 'Bodyweight'}
+                notes={activeExercise?.notes}
+                durationSeconds={currentStep.durationSeconds ?? 0}
+                stepKey={`${currentStep.stepIndex}:${currentStep.exerciseId}:${currentStep.durationSeconds ?? 0}`}
+              />
+            ) : null}
           </div>
 
           <div className="w-[316px] flex flex-col items-stretch justify-center gap-2.5 shrink-0">
@@ -2304,8 +2319,9 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 <>
                   <p className="font-black text-base truncate">{nextExercise.name}</p>
                   <p className="text-xs font-mono font-bold opacity-80">
-                    {resolveAccessory(nextExercise.accessory, nextStep.accessory)} • {formatArmTarget(nextExercise)} •{' '}
-                    {nextStep.targetReps} reps
+                    {showsBodyweightHold(nextExercise, nextStep.durationSeconds)
+                      ? `BODYWEIGHT • ${formatHoldClock(nextStep.durationSeconds ?? 0)}`
+                      : `${resolveAccessory(nextExercise.accessory, nextStep.accessory)} • ${formatArmTarget(nextExercise)} • ${nextStep.targetReps} reps`}
                   </p>
                 </>
               ) : (

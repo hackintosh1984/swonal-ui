@@ -56,6 +56,19 @@ export const WorkoutItemSchema = z.object({
     .describe(ITEM_ACCESSORY_DESCRIPTION),
   // Kiosk "AUTO" starting weight (Auto-Adjust Weights); kept so web edits don't turn AUTO steps into fixed weights.
   autoWeight: z.boolean().optional().catch(undefined),
+  // Hold length for a bodyweight or off-machine move. 0 or omitted is a normal rep step. The kiosk
+  // shows a description card and countdown and keeps the cables at 5 lb. Junk is dropped, not fatal.
+  durationSeconds: z
+    .preprocess((v) => {
+      const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+      if (!Number.isFinite(n)) return undefined;
+      return Math.max(0, Math.min(3600, Math.floor(n)));
+    }, z.number().int().min(0).max(3600).optional())
+    .optional()
+    .catch(undefined)
+    .describe(
+      'Hold length in seconds for a bodyweight or off-machine move. 0 or omitted is a normal rep step. The kiosk shows a description card and countdown and keeps the cables at 5 lb.'
+    ),
 });
 
 export const WorkoutBlockSchema = z.object({
@@ -72,6 +85,7 @@ const WORKOUT_ITEM_TOOL_NOTE =
   'eccentric adds modifierPct % on the lowering half, chains adds up to modifierPct % by full extension, smart_flex adds up to modifierPct % at the strongest point; ' +
   'spotter and burnout are motor-firmware assists that ignore modifierPct; one of them can be added to eccentric, chains or smart_flex (e.g. chains+burnout, modifierPct as for chains). Set modifierPct (e.g. 20-25) for eccentric/chains/smart_flex, since 0 adds nothing; ' +
   'effective max 60 for eccentric/smart_flex, 100 for chains. The heaviest point is targetWeightLb x (1 + modifierPct/100) and must fit under the Tonal\'s maximum. ' +
+  'durationSeconds (0 to 3600) makes a bodyweight or off-machine move a timed hold: the screen shows the exercise notes and a countdown, and the cables stay at 5 lb. Omit it for a normal rep step. ' +
   'Read resource swonal://modes for details.';
 
 type McpToolTextResult = {
