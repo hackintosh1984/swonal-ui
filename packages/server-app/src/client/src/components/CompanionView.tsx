@@ -1,3 +1,4 @@
+import { BodyweightHoldCard } from './BodyweightHoldCard';
 import { WorkInControl } from './WorkInControl';
 import { ProfileSwitcher } from './ProfileSwitcher';
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -70,6 +71,7 @@ import {
 } from '../types';
 import { normalizeAccessory, SELECTABLE_ACCESSORIES } from '../utils/accessories';
 import { soundEngine } from '../utils/soundEngine';
+import { formatHoldClock, holdDurationSeconds, isBodyweightMove, showsBodyweightHold } from '../utils/bodyweightHold';
 import { sidesOf, sidesRepsSuffix, sidesTag } from '../utils/sidesLabel';
 import { acceptedPositions, armsMatchExercise, formatArmTarget } from '../utils/armPositions';
 import {
@@ -1140,6 +1142,11 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   const [weightDraft, setWeightDraft] = useState<
     Record<string, { text: string; unit: 'LB' | 'KG' }>
   >({});
+  const [bwName, setBwName] = useState('');
+  const [bwNotes, setBwNotes] = useState('');
+  const [bwSeconds, setBwSeconds] = useState(30);
+  const [bwSets, setBwSets] = useState(3);
+  const [bwBusy, setBwBusy] = useState(false);
 
   // Called whenever blocks or steps shift position or a different routine loads, so search text and
   // uncommitted weight drafts never end up attached to the wrong block or step. (A field removed while
@@ -1206,6 +1213,61 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   const removeBlock = (idx: number) => {
     clearBlockSearch();
     setBlocks((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const addBodyweightHold = async () => {
+    const name = bwName.trim();
+    if (!name) {
+      showToast('Name the move');
+      return;
+    }
+    const seconds = holdDurationSeconds(bwSeconds) || 30;
+    const sets = Math.max(1, Math.min(20, Math.floor(Number(bwSets)) || 3));
+    setBwBusy(true);
+    try {
+      const resp = await fetch('/api/exercises', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: name.slice(0, 80),
+          notes: bwNotes.trim().slice(0, 500) || null,
+          muscleGroup: 'Core',
+          accessory: 'BODYWEIGHT',
+          place: 'off-tonal',
+          tracking: 'time',
+        }),
+      });
+      if (!resp.ok) {
+        showToast('Could not add that move');
+        return;
+      }
+      const created = (await resp.json()) as { id: string };
+      await refreshBootstrap();
+      const item = {
+        exerciseId: created.id,
+        sets,
+        targetReps: 1,
+        mode: 'standard' as const,
+        modifierPct: 0,
+        targetWeightLb: 5,
+        autoWeight: false,
+        durationSeconds: seconds,
+      };
+      setBlocks((prev) => {
+        if (prev.length === 0) {
+          return [{ blockType: 'STRAIGHT_SET' as const, restSeconds: 60, items: [item] }];
+        }
+        const last = prev.length - 1;
+        return prev.map((b, i) => (i === last ? { ...b, items: [...b.items, item] } : b));
+      });
+      setBwName('');
+      setBwNotes('');
+      showToast(`Added ${name}`);
+    } catch {
+      showToast('Could not add that move');
+    } finally {
+      setBwBusy(false);
+    }
   };
 
   const addExerciseToBlock = (blockIdx: number, exerciseId: string) => {
@@ -1892,7 +1954,9 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                     </h2>
                     <p className="text-xs font-semibold opacity-80 mt-0.5">
                       {currentStep
-                        ? `Set ${currentStep.setNumber} of ${currentStep.totalSetsInItem} • Target ${currentStep.targetReps} Reps${sidesRepsSuffix(currentStep.targetReps, sidesOf(activeExercise))}`
+                        ? showsBodyweightHold(activeExercise, currentStep.durationSeconds)
+                          ? `Set ${currentStep.setNumber} of ${currentStep.totalSetsInItem} • Hold ${formatHoldClock(currentStep.durationSeconds ?? 0)}`
+                          : `Set ${currentStep.setNumber} of ${currentStep.totalSetsInItem} • Target ${currentStep.targetReps} Reps${sidesRepsSuffix(currentStep.targetReps, sidesOf(activeExercise))}`
                         : 'Free Lift Mode'}
                     </p>
                   </div>
@@ -1900,12 +1964,20 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                     <p className="text-xs font-bold tracking-wider opacity-65">REPS</p>
                     <p className="text-4xl font-black leading-none mt-0.5">
                       {setRepCount}
-                      {currentStep ? (
+                      {currentStep && !showsBodyweightHold(activeExercise, currentStep.durationSeconds) ? (
                         <span className="text-lg opacity-55"> / {currentStep.targetReps}</span>
                       ) : null}
                     </p>
                   </div>
                 </div>
+                {currentStep && showsBodyweightHold(activeExercise, currentStep.durationSeconds) ? (
+                  <BodyweightHoldCard
+                    name={activeExercise?.name ?? 'Bodyweight'}
+                    notes={activeExercise?.notes}
+                    durationSeconds={currentStep.durationSeconds ?? 0}
+                    stepKey={`${currentStep.stepIndex}:${currentStep.exerciseId}:${currentStep.durationSeconds ?? 0}`}
+                  />
+                ) : null}
 
                 <div className="flex items-center justify-between gap-2 mt-3 flex-wrap">
                   <div className="flex items-center gap-2 min-w-0">
@@ -2980,6 +3052,37 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                                 </select>
                               </label>
                             )}
+                            {((ex && isBodyweightMove(ex)) || (item.durationSeconds ?? 0) > 0) && (
+                              <label className="flex items-center justify-between gap-3 text-[11px]">
+                                <span className="opacity-75 font-bold uppercase">
+                                  Hold (sec). 0 is a normal rep step.
+                                </span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={3600}
+                                  aria-label={`Hold seconds for ${ex?.name ?? 'exercise'}`}
+                                  value={item.durationSeconds ?? 0}
+                                  onChange={(e) => {
+                                    const seconds = holdDurationSeconds(Number(e.target.value));
+                                    updateBlockItem(
+                                      bIdx,
+                                      iIdx,
+                                      seconds > 0
+                                        ? {
+                                            durationSeconds: seconds,
+                                            targetWeightLb: 5,
+                                            mode: 'standard',
+                                            modifierPct: 0,
+                                            autoWeight: false,
+                                          }
+                                        : { durationSeconds: 0 }
+                                    );
+                                  }}
+                                  className="elevated-pill w-24 px-2 py-1.5 rounded-lg font-mono"
+                                />
+                              </label>
+                            )}
                             {modeSupportsModifier(item.mode) && (
                               <RoutineModifierPctRow
                                 mode={item.mode}
@@ -3045,6 +3148,62 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                     </div>
                   </div>
                 ))}
+              </div>
+
+              <div className="surface-card rounded-2xl p-4 space-y-2">
+                <p className="text-[11px] font-extrabold uppercase tracking-widest opacity-70">
+                  Bodyweight hold
+                </p>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={bwName}
+                  onChange={(e) => setBwName(e.target.value)}
+                  placeholder="Move name, for example Plank"
+                  aria-label="Bodyweight move name"
+                  className="w-full elevated-pill px-3 py-2 rounded-xl text-sm"
+                />
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={bwNotes}
+                  onChange={(e) => setBwNotes(e.target.value)}
+                  placeholder="How to do it"
+                  aria-label="Bodyweight move description"
+                  className="w-full elevated-pill px-3 py-2 rounded-xl text-sm"
+                />
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <label className="flex flex-col gap-1">
+                    <span className="opacity-65">Seconds</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={3600}
+                      value={bwSeconds}
+                      onChange={(e) => setBwSeconds(Number(e.target.value))}
+                      className="elevated-pill px-2 py-1.5 rounded-lg font-mono"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="opacity-65">Sets</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={bwSets}
+                      onChange={(e) => setBwSets(Number(e.target.value))}
+                      className="elevated-pill px-2 py-1.5 rounded-lg font-mono"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void addBodyweightHold()}
+                  disabled={bwBusy}
+                  className="w-full min-h-[48px] elevated-pill py-2.5 rounded-2xl text-xs font-bold disabled:opacity-40"
+                >
+                  {bwBusy ? 'Adding…' : 'Add bodyweight hold'}
+                </button>
               </div>
 
               <button

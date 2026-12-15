@@ -42,6 +42,7 @@ import {
   storeDeclaration,
   takeOverIfLeftBehind,
 } from '../utils/declarationOwner';
+import { holdDurationSeconds, isBodyweightMove, loadForRoutineStep } from '../utils/bodyweightHold';
 import { soundEngine } from '../utils/soundEngine';
 import { hexToRgba, WeightUnit } from '../utils/units';
 import {
@@ -71,7 +72,6 @@ import {
   NEXT_LOAD_NOT_SENT,
   NOT_CONNECTED,
   refusalNotice,
-  routineStepLoad,
   SentStepLoad,
   setAccessoryMessage,
   setWeightMessage,
@@ -199,6 +199,7 @@ export function flattenTemplateBlocks(blocks: WorkoutBlock[]): RoutineStep[] {
               exerciseId: item.exerciseId,
               accessory: item.accessory ?? null,
               autoWeight: item.autoWeight === true,
+              durationSeconds: holdDurationSeconds(item.durationSeconds),
             });
           }
         });
@@ -220,6 +221,7 @@ export function flattenTemplateBlocks(blocks: WorkoutBlock[]): RoutineStep[] {
             exerciseId: item.exerciseId,
             accessory: item.accessory ?? null,
             autoWeight: item.autoWeight === true,
+            durationSeconds: holdDurationSeconds(item.durationSeconds),
           });
         }
       });
@@ -1958,7 +1960,7 @@ export function useSwonalState() {
         // their AUTO weight on a kiosk); in a free lift, 85% of their best on the exercise, in the mode shown.
         let load: WeightLoad | null = null;
         if (currentStep) {
-          load = routineStepLoad(currentStep);
+          load = loadForRoutineStep(activeExercise, currentStep);
         } else {
           const prsResp = await fetch(`/api/prs/${encodeURIComponent(userId)}`);
           const prs = prsResp.ok ? ((await prsResp.json()) as PersonalRecord[]) : [];
@@ -2072,12 +2074,17 @@ export function useSwonalState() {
       const pr = personalRecords.find((p) => p.exerciseId === exercise.id);
       const suggested = pr ? Math.max(5, Math.min(200, Math.round((pr.maxWeightLb * 0.85) / 5) * 5)) : null;
       // A suggested load keeps Spotter or Burnout on (freeLiftMode); with none, no load or mode is sent (the
-      // attachment still is).
+      // attachment still is). A bodyweight move stays at the minimum instead of a percentage of a cable PR.
+      const bodyweight = isBodyweightMove(exercise);
       const mode = freeLiftMode(telemetry.profile_mode);
       // For the lifter shown (whose records these are): the kiosk drops it if another lifter is active by then.
       sendStepIntent(
         exercise.accessory,
-        suggested !== null ? { weightLb: suggested, mode, modifierPct: 0 } : null,
+        bodyweight
+          ? { weightLb: 5, mode: 'standard', modifierPct: 0 }
+          : suggested !== null
+            ? { weightLb: suggested, mode, modifierPct: 0 }
+            : null,
         activeUser?.id
       );
       return true;
@@ -2171,7 +2178,7 @@ export function useSwonalState() {
         // For the lifter the workout was started for: dropped if another lifter is active by the time it arrives.
         const asked = sendStepIntent(
           ex ? resolveAccessory(ex.accessory, firstStep.accessory) : null,
-          routineStepLoad(firstStep, steps.length),
+          loadForRoutineStep(ex, firstStep, steps.length),
           targetUserId,
           lifterSeq,
           // The workout this reply started: its session_state may not be here yet.
@@ -2465,7 +2472,7 @@ export function useSwonalState() {
             // chosen since this log began (lifterSeq), the weight is left out, never sent or owed for them.
             const asked = sendStepIntent(
               ex ? resolveAccessory(ex.accessory, nextStep.accessory) : null,
-              routineStepLoad(nextStep, routineSteps.length),
+              loadForRoutineStep(ex, nextStep, routineSteps.length),
               lifterId,
               lifterSeq,
               sessionId
@@ -2732,7 +2739,7 @@ export function useSwonalState() {
         const ex = exercises.find((e) => e.id === step.exerciseId);
         sendStepIntent(
           ex ? resolveAccessory(ex.accessory, step.accessory) : null,
-          routineStepLoad(step, routineSteps.length),
+          loadForRoutineStep(ex, step, routineSteps.length),
           activeUser?.id
         );
         return 'moved';

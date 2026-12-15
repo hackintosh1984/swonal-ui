@@ -97,6 +97,8 @@ export interface WorkoutBlockItem {
   accessory?: AccessoryType | null;
   /** Kiosk "AUTO" starting weight; the kiosk picks the lifter's first-time weight. */
   autoWeight?: boolean;
+  /** Seconds for a bodyweight hold card. 0 or omitted is a normal rep step. */
+  durationSeconds?: number;
 }
 
 export interface WorkoutBlock {
@@ -345,6 +347,8 @@ export interface RoutineStep {
   accessory?: AccessoryType | null;
   /** An AUTO item: the weight depends on the lifter (Auto-Adjust), so targetWeightLb is not a fixed plan. */
   autoWeight?: boolean;
+  /** Seconds for a bodyweight hold card. 0 is a normal rep step. */
+  durationSeconds?: number;
 }
 
 export interface HomeAssistantEventRecord {

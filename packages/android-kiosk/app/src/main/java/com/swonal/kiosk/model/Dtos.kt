@@ -255,7 +255,12 @@ data class WorkoutBlockItem(
     /** HANDLES / BAR / ROPE for this item; null = the lifter's default, else the exercise's accessory. */
     val accessory: String? = null,
     /** "Auto": Swonal picks the first-time starting weight for lifters with Auto-Adjust Weights ON. */
-    val autoWeight: Boolean = false
+    val autoWeight: Boolean = false,
+    /**
+     * Seconds for a bodyweight hold card. 0 is a normal rep step. Old routines omit it and decode as 0.
+     * Capped at one hour when the step is shown.
+     */
+    val durationSeconds: Int = 0
 )
 
 @Serializable
@@ -296,7 +301,9 @@ data class RoutineStep(
     val restSeconds: Int,
     /** The routine item's accessory pick (see [WorkoutBlockItem.accessory]); null = not picked. */
     val accessory: String? = null,
-    val autoWeight: Boolean = false
+    val autoWeight: Boolean = false,
+    /** Seconds for a bodyweight hold card. 0 is a normal rep step. */
+    val durationSeconds: Int = 0
 )
 
 @Serializable

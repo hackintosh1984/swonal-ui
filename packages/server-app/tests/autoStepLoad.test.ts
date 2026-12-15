@@ -62,14 +62,15 @@ describe('an AUTO routine step asks a kiosk for the lifter\'s AUTO weight', () =
     });
   });
 
-  it("asks for every routine step's load with routineStepLoad (start, logged-set advance, Next/Prev)", () => {
+  it("asks for every routine step's load with loadForRoutineStep (start, logged-set advance, Next/Prev)", () => {
     const hook = fs
       .readFileSync(path.resolve(__dirname, '../src/client/src/hooks/useSwonalState.ts'), 'utf8')
       .replace(/\r\n/g, '\n');
     // Each with its routine's step count, so a one-step routine's AUTO_UNKNOWN notice is chosen as it was sent.
-    expect(hook).toContain('routineStepLoad(firstStep, steps.length)');
-    expect(hook).toContain('routineStepLoad(nextStep, routineSteps.length)');
-    expect(hook).toContain('routineStepLoad(step, routineSteps.length)');
+    // A hold is 5 lb standard; every other step still goes through routineStepLoad, AUTO fields included.
+    expect(hook).toContain('loadForRoutineStep(ex, firstStep, steps.length)');
+    expect(hook).toContain('loadForRoutineStep(ex, nextStep, routineSteps.length)');
+    expect(hook).toContain('loadForRoutineStep(ex, step, routineSteps.length)');
     // No routine step's weight goes out as its stored targetWeightLb on its own.
     expect(hook).not.toMatch(/weightLb:\s*\w+\.targetWeightLb/);
   });

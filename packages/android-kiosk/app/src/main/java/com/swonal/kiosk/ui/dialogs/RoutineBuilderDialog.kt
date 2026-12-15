@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.graphics.Color
 import android.os.Bundle
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -18,12 +19,15 @@ import androidx.lifecycle.lifecycleScope
 import com.swonal.kiosk.R
 import com.swonal.kiosk.model.Accessories
 import com.swonal.kiosk.model.AutoAdjust
+import com.swonal.kiosk.model.BodyweightHold
+import com.swonal.kiosk.model.ExerciseFields
 import com.swonal.kiosk.model.RestTimerSettings
 import com.swonal.kiosk.model.SwonalJson
 import com.swonal.kiosk.model.Units
 import com.swonal.kiosk.model.WorkoutBlock
 import com.swonal.kiosk.model.WorkoutBlockItem
 import com.swonal.kiosk.theme.SwonalFonts
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
@@ -54,7 +58,9 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
         var modifierPct: Int = 0,
         /** HANDLES / BAR / ROPE, or null to follow the lifter's default (then the exercise's own). */
         var accessory: String? = null,
-        var autoWeight: Boolean = false
+        var autoWeight: Boolean = false,
+        /** Seconds for a bodyweight hold card. 0 is a normal rep step. */
+        var durationSeconds: Int = 0
     )
 
     private data class DraftBlock(
@@ -122,7 +128,8 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
                             // another client shows (and saves) as the cap, not as a % never lifted.
                             modifierPct = Units.effectiveModifierPct(item.mode, item.modifierPct),
                             accessory = Accessories.normalize(item.accessory),
-                            autoWeight = item.autoWeight
+                            autoWeight = item.autoWeight,
+                            durationSeconds = BodyweightHold.clampSeconds(item.durationSeconds)
                         )
                     }.toMutableList()
                 )
@@ -222,6 +229,7 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
         body.addView(blockHeader)
 
         blocksContainer = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(bodyweightHoldForm(unit))
         body.addView(blocksContainer)
         renderBlocks()
 
@@ -294,6 +302,93 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
                 setOnClickListener {
                     if (active) selectedDays.remove(dayIdx) else selectedDays.add(dayIdx)
                     renderScheduleRow()
+                }
+            })
+        }
+    }
+
+    /** Name, description, seconds, and sets for a move the lifter adds themselves. */
+    private fun bodyweightHoldForm(unit: String): LinearLayout {
+        val nameInput = makeInput("Move name, for example Plank")
+        val notesInput = makeInput("How to do it")
+        val secondsInput = makeInput("Seconds", "30", InputType.TYPE_CLASS_NUMBER)
+        val setsInput = makeInput("Sets", "3", InputType.TYPE_CLASS_NUMBER)
+        val field = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(4)
+        }
+        nameInput.layoutParams = field
+        notesInput.layoutParams = LinearLayout.LayoutParams(field)
+        return LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(4), dp(2), dp(4))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+            addView(TextView(requireContext()).apply {
+                text = "BODYWEIGHT HOLD"
+                textSize = 11f
+                letterSpacing = 0.08f
+                typeface = SwonalFonts.interExtraBold(requireContext())
+                setTextColor(palette.textMuted)
+            })
+            addView(nameInput)
+            addView(notesInput)
+            val row = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(secondsInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { topMargin = dp(4) })
+            row.addView(setsInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                topMargin = dp(4)
+                marginStart = dp(6)
+            })
+            addView(row)
+            addView(makePillButton("Add bodyweight hold", active = true) {
+                val name = nameInput.text?.toString()?.trim().orEmpty()
+                if (name.isEmpty()) {
+                    Toast.makeText(requireContext(), "Name the move", Toast.LENGTH_SHORT).show()
+                    return@makePillButton
+                }
+                val notes = notesInput.text?.toString()?.trim().orEmpty()
+                val seconds = secondsInput.text?.toString()?.toIntOrNull()?.coerceIn(1, BodyweightHold.MAX_SECONDS) ?: 30
+                val sets = setsInput.text?.toString()?.toIntOrNull()?.coerceIn(1, 20) ?: 3
+                if (!isAdded) return@makePillButton
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val created = try {
+                        repo.createBodyweightExercise(name, notes)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Toast.makeText(requireContext(), e.message ?: "Could not add that move", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    if (!isAdded) return@launch
+                    val item = DraftItem(
+                        exerciseId = created.id,
+                        sets = sets,
+                        targetReps = 1,
+                        targetWeightDisplay = Units.formatDisplayWeight(Units.MIN_WEIGHT_LB, unit),
+                        mode = "standard",
+                        modifierPct = 0,
+                        autoWeight = false,
+                        durationSeconds = seconds
+                    )
+                    val block = draftBlocks.lastOrNull()
+                    if (block == null) {
+                        draftBlocks += DraftBlock(
+                            blockType = "STRAIGHT_SET",
+                            restSeconds = repo.uiStateFlow.value.restTimerPrefs.defaultSec,
+                            items = mutableListOf(item)
+                        )
+                    } else {
+                        block.items += item
+                    }
+                    nameInput.setText("")
+                    notesInput.setText("")
+                    renderBlocks()
+                    Toast.makeText(requireContext(), "Added $name", Toast.LENGTH_SHORT).show()
+                }
+            }.apply {
+                textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply {
+                    topMargin = dp(6)
                 }
             })
         }
@@ -375,7 +470,8 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
             card.addView(topRow)
 
             blk.items.forEachIndexed { iIdx, item ->
-                val exName = exMap[item.exerciseId]?.name ?: "Pick Exercise"
+                val exercise = exMap[item.exerciseId]
+                val exName = exercise?.name ?: "Pick Exercise"
                 val itemRow = LinearLayout(requireContext()).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(8), dp(6), dp(8), dp(8))
@@ -474,6 +570,36 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
                     })
                 }
                 itemRow.addView(paramsRow)
+                val holdMove = (exercise != null && BodyweightHold.isBodyweightMove(exercise)) || item.durationSeconds > 0
+                if (holdMove) {
+                    val holdLabel = if (item.durationSeconds <= 0) {
+                        "Hold off"
+                    } else {
+                        "Hold ${Units.formatCountdown(item.durationSeconds)}"
+                    }
+                    itemRow.addView(makeStepperButton(holdLabel, "Hold time: $holdLabel. Tap to change.") {
+                        val steps = intArrayOf(0, 20, 30, 45, 60, 90, 120)
+                        var next = steps[0]
+                        for (step in steps) {
+                            if (step > item.durationSeconds) {
+                                next = step
+                                break
+                            }
+                        }
+                        item.durationSeconds = next
+                        if (next > 0) {
+                            item.autoWeight = false
+                            item.mode = "standard"
+                            item.modifierPct = 0
+                            item.targetWeightDisplay = Units.formatDisplayWeight(Units.MIN_WEIGHT_LB, draftUnit)
+                        }
+                        renderBlocks()
+                    }.apply {
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, paramHeight).apply {
+                            topMargin = dp(4)
+                        }
+                    })
+                }
                 card.addView(itemRow)
             }
 
@@ -703,22 +829,28 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
         val uid = repo.uiStateFlow.value.activeUser?.id ?: return
         val blocks = draftBlocks.mapNotNull { blk ->
             val validItems = blk.items.filter { it.exerciseId.isNotBlank() }.map { item ->
+                val duration = BodyweightHold.clampSeconds(item.durationSeconds)
+                val exercise = repo.uiStateFlow.value.exercises.firstOrNull { it.id == item.exerciseId }
+                val hold = exercise != null && BodyweightHold.showsCard(exercise, duration)
+                val mode = if (hold) "standard" else item.mode
                 WorkoutBlockItem(
                     exerciseId = item.exerciseId,
                     sets = item.sets.coerceIn(1, 20),
                     targetReps = item.targetReps.coerceIn(1, 200),
-                    mode = item.mode,
-                    modifierPct = Units.routineItemModifierPct(item.mode, item.modifierPct),
+                    mode = mode,
+                    modifierPct = if (hold) 0 else Units.routineItemModifierPct(item.mode, item.modifierPct),
                     // In canonical lb (saved with CANONICAL_UNIT below). AUTO items store 45 lb as the
                     // first-time weight for lifters with Auto-Adjust OFF (and for clients that don't
-                    // know the flag).
-                    targetWeightLb = if (item.autoWeight) {
-                        AutoAdjust.FIXED_DEFAULT_WEIGHT_LB
-                    } else {
-                        Units.routineStepWeightLbToSave(item.targetWeightDisplay, unit, item.savedWeightLb)
+                    // know the flag). A hold stores the minimum, so an older client that ignores the
+                    // timer still loads light.
+                    targetWeightLb = when {
+                        hold -> Units.MIN_WEIGHT_LB
+                        item.autoWeight -> AutoAdjust.FIXED_DEFAULT_WEIGHT_LB
+                        else -> Units.routineStepWeightLbToSave(item.targetWeightDisplay, unit, item.savedWeightLb)
                     },
                     accessory = Accessories.normalize(item.accessory),
-                    autoWeight = item.autoWeight
+                    autoWeight = if (hold) false else item.autoWeight,
+                    durationSeconds = duration
                 )
             }
             if (validItems.isEmpty()) null else WorkoutBlock(blk.blockType, blk.restSeconds, validItems)
