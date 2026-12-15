@@ -4,6 +4,7 @@ import {
   formatHoldClock,
   holdDescription,
   holdDurationSeconds,
+  loadForRoutineStep,
   motorLoadForStep,
   showsBodyweightHold,
 } from '../src/client/src/utils/bodyweightHold';
@@ -70,5 +71,41 @@ describe('bodyweight holds', () => {
       { durationSeconds: 30, targetWeightLb: 80, mode: 'chains', modifierPct: 25 }
     );
     expect(cable).toEqual({ weightLb: 80, mode: 'chains', modifierPct: 25 });
+  });
+
+  it('keeps an AUTO cable step and still loads a hold at 5 lb', () => {
+    const auto = loadForRoutineStep(
+      { accessory: 'HANDLES' },
+      {
+        durationSeconds: 0,
+        targetWeightLb: 45,
+        mode: 'chains',
+        modifierPct: 25,
+        autoWeight: true,
+        exerciseId: 'ex-bench',
+        targetReps: 8,
+      },
+      1
+    );
+    expect(auto).toEqual({
+      weightLb: 45,
+      mode: 'chains',
+      modifierPct: 25,
+      auto: { exerciseId: 'ex-bench', targetReps: 8, oneStepRoutine: true },
+    });
+    const hold = loadForRoutineStep(
+      { accessory: 'BODYWEIGHT', place: 'off-tonal', tracking: 'time' },
+      {
+        durationSeconds: 30,
+        targetWeightLb: 80,
+        mode: 'eccentric',
+        modifierPct: 20,
+        autoWeight: true,
+        exerciseId: 'ex-plank',
+        targetReps: 1,
+      },
+      1
+    );
+    expect(hold).toEqual({ weightLb: 5, mode: 'standard', modifierPct: 0 });
   });
 });
